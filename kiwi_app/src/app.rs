@@ -215,7 +215,14 @@ impl KiwiApp {
             UiEvent::Device(
                 DeviceEvent::Unknown(_) | DeviceEvent::EepromCrc(_) | DeviceEvent::FwVerifyCrc(_),
             ) => {}
-            UiEvent::CaptureReleased => self.buttons = 0,
+            // Ctrl+⌘ released inside the bridge, which knows nothing of absolute buttons.
+            UiEvent::CaptureReleased => {
+                if self.absolute() || self.buttons != 0 {
+                    self.buttons = 0;
+                    self.send_abs(0, 0);
+                }
+                cx.notify();
+            }
             UiEvent::AccessDecided => {
                 self.capture = None;
                 self.start_capture(cx);
@@ -342,8 +349,13 @@ impl KiwiApp {
     }
 
     fn set_captured(&mut self, on: bool, cx: &mut Context<Self>) {
+        let was = self.bridge.is_captured();
         self.bridge.set_captured(on);
-        if !on && self.buttons != 0 {
+        // Release absolute buttons too. The target can hold one from an earlier session,
+        // and then every click (relative or absolute) is a no-op. An absolute report
+        // always carries a position, so in relative mode only do this on capture, where
+        // a jump to the capture click is harmless; relative mode never presses one.
+        if was != on && (on || self.absolute() || self.buttons != 0) {
             self.buttons = 0;
             self.send_abs(0, 0);
         }
@@ -396,6 +408,10 @@ impl KiwiApp {
     fn on_video_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.bridge.is_captured() {
             window.focus(&self.focus);
+            // The capture's absolute release lands where you clicked.
+            if let Some(pos) = self.to_target(ev.position) {
+                self.last_pos = pos;
+            }
             self.set_captured(true, cx);
             self.flash("Input captured — press Ctrl+⌘ to release");
             return;
