@@ -104,7 +104,9 @@ impl InputBridge {
     /// Main thread only (touches the cursor).
     pub fn set_captured(&self, on: bool) {
         let was = self.captured.swap(on, Ordering::SeqCst);
-        if was && !on {
+        // On capture as well as release: the target may still hold a key or button
+        // from an earlier session (app crash, cable pull, the vendor app).
+        if was != on {
             self.release_all();
         }
         self.update_pointer_lock();
@@ -208,15 +210,14 @@ impl InputBridge {
         }
     }
 
-    /// Send all-keys-up and all-buttons-up reports.
+    /// Send all-keys-up and all-buttons-up reports, whatever we think is held: the
+    /// target's state can differ from ours. (Absolute buttons: see `KiwiApp::set_captured`.)
     pub fn release_all(&self) {
         self.keyboard.lock().clear();
         self.device.keyboard([0; 8]);
         let mut rel = self.rel.lock();
-        if rel.buttons != 0 {
-            rel.buttons = 0;
-            self.device.mouse_rel(0, 0, 0, 0, 0);
-        }
+        rel.buttons = 0;
+        self.device.mouse_rel(0, 0, 0, 0, 0);
     }
 
     fn update(&self, f: impl FnOnce(&mut KeyboardState) -> bool) {
