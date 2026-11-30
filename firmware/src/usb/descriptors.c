@@ -1,6 +1,9 @@
 // Target-facing USB descriptors: composite CDC (console / serial bridge) +
-// one HID interface with keyboard, relative mouse and absolute mouse reports,
-// so 0x190/0x19A/0x19B bodies forward to the target verbatim.
+// two HID interfaces, so 0x190/0x19A/0x19B bodies forward to the target verbatim:
+//   - keyboard (report ID 1) + relative mouse (report ID 2)
+//   - absolute mouse on its own, without a report ID
+// That split matches the stock firmware. With the absolute mouse sharing the
+// relative mouse's interface, drag and drop failed on a macOS target.
 //
 // VID/PID come from usb.c (0x96 kind 6 switches them); the serial number is
 // the flash chip's unique ID, so each unit has its own.
@@ -20,7 +23,7 @@ static tusb_desc_device_t desc_device = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = 0,     // filled in from usb_vid()/usb_pid() on every request
     .idProduct = 0,
-    .bcdDevice = 0x0100,
+    .bcdDevice = 0x0101,   // bumped when the interface layout changes
     .iManufacturer = 0x01,
     .iProduct = 0x02,
     .iSerialNumber = 0x03,
@@ -81,20 +84,24 @@ uint8_t const *tud_descriptor_device_cb(void) {
 static uint8_t const desc_hid_report[] = {
     TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(RID_KB)),
     TUD_HID_REPORT_DESC_MOUSE(HID_REPORT_ID(RID_MOUSE)),
-    TUD_HID_REPORT_DESC_ABSMOUSE_K(HID_REPORT_ID(RID_ABS)),
+};
+
+static uint8_t const desc_hid_abs_report[] = {
+    TUD_HID_REPORT_DESC_ABSMOUSE_K(),
 };
 
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance) {
-    (void)instance;
-    return desc_hid_report;
+    return instance == HID_ITF_ABS ? desc_hid_abs_report : desc_hid_report;
 }
 
-enum { ITF_NUM_CDC = 0, ITF_NUM_CDC_DATA, ITF_NUM_HID, ITF_NUM_TOTAL };
-#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_HID_DESC_LEN)
+// HID interfaces are numbered in the same order as the HID_ITF_* instances.
+enum { ITF_NUM_CDC = 0, ITF_NUM_CDC_DATA, ITF_NUM_HID, ITF_NUM_HID_ABS, ITF_NUM_TOTAL };
+#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 2 * TUD_HID_DESC_LEN)
 #define EPNUM_CDC_NOTIF 0x81
 #define EPNUM_CDC_OUT   0x02
 #define EPNUM_CDC_IN    0x82
 #define EPNUM_HID       0x83
+#define EPNUM_HID_ABS   0x84
 
 static uint8_t const desc_configuration[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, CONFIG_TOTAL_LEN, 0x00, 100),
@@ -102,6 +109,8 @@ static uint8_t const desc_configuration[] = {
     // HID: report protocol (report IDs), 1 ms polling for responsive input.
     TUD_HID_DESCRIPTOR(ITF_NUM_HID, 5, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_report),
                        EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID_ABS, 6, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_abs_report),
+                       EPNUM_HID_ABS, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {
@@ -118,6 +127,7 @@ static char const *string_desc_arr[] = {
     serial,
     "open-kiwi CDC",
     "open-kiwi HID",
+    "open-kiwi Absolute Mouse",
 };
 
 static uint16_t _desc_str[32];

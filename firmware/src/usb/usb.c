@@ -57,9 +57,14 @@ void usb_hid_release_all(void) {
 }
 
 static void hq_drain(void) {
-    if (hq_empty() || !tud_hid_ready()) return;
+    if (hq_empty()) return;
     hidrep_t *e = &hq[hq_tail];
-    if (tud_hid_report(e->rid, e->data, e->len)) hq_tail = (uint8_t)((hq_tail + 1) % HQ_SIZE);
+    // In order across both interfaces: the head waits for its own interface.
+    bool abs = e->rid == RID_ABS;
+    uint8_t itf = abs ? HID_ITF_ABS : HID_ITF_MAIN;
+    if (!tud_hid_n_ready(itf)) return;
+    if (tud_hid_n_report(itf, abs ? 0 : e->rid, e->data, e->len))
+        hq_tail = (uint8_t)((hq_tail + 1) % HQ_SIZE);
 }
 
 // ---------------- text batch (0x1A4) ----------------
