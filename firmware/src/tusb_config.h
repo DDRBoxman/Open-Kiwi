@@ -18,7 +18,7 @@
 
 // Enabled device classes: CDC (debug log) + HID (keyboard to target).
 #define CFG_TUD_CDC           1
-#define CFG_TUD_HID           1
+#define CFG_TUD_HID           2   // keyboard + rel mouse, abs mouse
 #define CFG_TUD_MSC           0
 #define CFG_TUD_MIDI          0
 #define CFG_TUD_VENDOR        0

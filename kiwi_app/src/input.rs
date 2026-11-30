@@ -75,7 +75,9 @@ impl InputBridge {
     pub fn new(device: DeviceHandle, on_release: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
         let bridge = Arc::new(Self {
             captured: AtomicBool::new(false),
-            mode: AtomicU8::new(0),
+            // Absolute by default: seamless over the video. Relative is the fallback for
+            // targets that ignore absolute pointers (BIOS, SteamOS Game Mode).
+            mode: AtomicU8::new(1),
             pointer_locked: AtomicBool::new(false),
             rel: Mutex::new(RelMouse::default()),
             speed: AtomicU32::new(1.0f32.to_bits()),
