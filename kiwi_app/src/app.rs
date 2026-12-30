@@ -20,6 +20,7 @@ use crate::avhid::{self, Picture};
 use crate::device::{self, DeviceEvent, DeviceHandle, LinkStatus};
 use crate::input::{self, InputBridge, KeyMonitor, MouseMode};
 use crate::keyboard::{self, usage};
+use crate::prefs::Prefs;
 use crate::protocol::{KiwiInfo, KiwiState, button};
 use crate::video::{self, Access, Capture, Frame, FrameSink, VideoMode};
 
@@ -46,7 +47,7 @@ pub struct KiwiApp {
     wanted_mode: Option<VideoMode>,
     modes: Vec<VideoMode>,
     show_modes: bool,
-    muted: bool,
+    prefs: Prefs,
 
     /// MS2130 video chip, over HID.
     av: avhid::Worker,
@@ -91,6 +92,9 @@ impl KiwiApp {
         let bridge = InputBridge::new(device.clone(), move || {
             let _ = rel_tx.unbounded_send(UiEvent::CaptureReleased);
         });
+        let prefs = Prefs::load();
+        bridge.set_mouse_mode(if prefs.absolute_mouse { MouseMode::Absolute } else { MouseMode::Relative });
+        bridge.set_mouse_speed(prefs.mouse_speed);
         let monitor = input::install(bridge.clone());
         if monitor.is_none() {
             log::error!("failed to install key monitor; keyboard capture unavailable");
@@ -157,7 +161,7 @@ impl KiwiApp {
             wanted_mode: None,
             modes: Vec::new(),
             show_modes: false,
-            muted: false,
+            prefs,
             av,
             av_status: None,
             av_snapshot: None,
@@ -338,9 +342,15 @@ impl KiwiApp {
             self.capture_note = Some("Kiwi capture device not found.".into());
             return;
         }
+        if let (None, Some((w, h, fps))) = (&self.wanted_mode, self.prefs.video) {
+            self.wanted_mode = video::list_modes()
+                .into_iter()
+                .filter(|m| (m.width, m.height, m.fps.round() as u32) == (w, h, fps))
+                .max_by_key(|m| m.codec() == "NV12");
+        }
         match Capture::start(self.sink.clone(), with_audio, self.wanted_mode.as_ref()) {
             Ok(c) => {
-                c.set_volume(if self.muted { 0.0 } else { 1.0 });
+                c.set_volume(if self.prefs.muted { 0.0 } else { 1.0 });
                 self.capture = Some(c);
                 self.capture_note = None;
             }
@@ -504,6 +514,8 @@ impl KiwiApp {
             self.send_abs(0, 0);
         }
         self.bridge.set_mouse_mode(next);
+        self.prefs.absolute_mouse = next == MouseMode::Absolute;
+        self.prefs.save();
         self.flash(match next {
             MouseMode::Relative => "Mouse: relative (pointer locked while captured)",
             MouseMode::Absolute => "Mouse: absolute (some targets, e.g. SteamOS Game Mode, ignore it)",
@@ -517,6 +529,8 @@ impl KiwiApp {
         let idx = STEPS.iter().position(|&s| (s - cur).abs() < 0.01).unwrap_or(3);
         let next = if up { (idx + 1).min(STEPS.len() - 1) } else { idx.saturating_sub(1) };
         self.bridge.set_mouse_speed(STEPS[next]);
+        self.prefs.mouse_speed = STEPS[next];
+        self.prefs.save();
         cx.notify();
     }
 
@@ -534,6 +548,8 @@ impl KiwiApp {
 
     fn select_mode(&mut self, mode: VideoMode, cx: &mut Context<Self>) {
         self.show_modes = false;
+        self.prefs.video = Some((mode.width, mode.height, mode.fps.round() as u32));
+        self.prefs.save();
         self.wanted_mode = Some(mode);
         self.capture = None;
         self.frame = None;
@@ -772,10 +788,11 @@ impl KiwiApp {
     }
 
     fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        self.muted = !self.muted;
+        self.prefs.muted = !self.prefs.muted;
         if let Some(c) = &self.capture {
-            c.set_volume(if self.muted { 0.0 } else { 1.0 });
+            c.set_volume(if self.prefs.muted { 0.0 } else { 1.0 });
         }
+        self.prefs.save();
         cx.notify();
     }
 }
@@ -929,7 +946,7 @@ impl KiwiApp {
             })
             .when(has_audio, |el| {
                 el.child(
-                    tool_button("mute", if self.muted { "Unmute" } else { "Mute" }, false)
+                    tool_button("mute", if self.prefs.muted { "Unmute" } else { "Mute" }, false)
                         .on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))),
                 )
             })
