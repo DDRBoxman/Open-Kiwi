@@ -334,7 +334,7 @@ impl IoState {
 
 // ---- small widgets ---------------------------------------------------------
 
-fn heading(t: impl Into<SharedString>) -> Div {
+pub(super) fn heading(t: impl Into<SharedString>) -> Div {
     div().text_xs().text_color(rgb(MUTED)).child(t.into())
 }
 
@@ -429,6 +429,7 @@ impl KiwiApp {
         if self.io.show {
             self.show_modes = false;
             self.show_picture = false;
+            self.kiwi.show = false;
             // Start from what's applied.
             self.io.term_draft = self.io.term_applied;
             self.io.atx_draft = self.io.atx_applied;

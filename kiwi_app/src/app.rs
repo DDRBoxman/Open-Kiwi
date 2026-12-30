@@ -1,6 +1,7 @@
 //! The gpui KVM window.
 
 mod io;
+mod kiwi;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -63,6 +64,8 @@ pub struct KiwiApp {
 
     /// Side port: terminal, ATX and GPIO (the I/O panel).
     io: io::IoState,
+    /// What the Kiwi reports about itself (the Kiwi panel).
+    kiwi: kiwi::KiwiPanel,
 
     link: LinkStatus,
     info: Option<KiwiInfo>,
@@ -166,6 +169,7 @@ impl KiwiApp {
             av_pending: 0,
             show_picture: false,
             io: io::IoState::new(cx),
+            kiwi: kiwi::KiwiPanel::default(),
             link: LinkStatus::Searching,
             info: None,
             state: None,
@@ -305,6 +309,7 @@ impl KiwiApp {
         if self.show_picture {
             self.show_modes = false;
             self.io.show = false;
+            self.kiwi.show = false;
             self.av.send(avhid::Op::Refresh);
         }
         cx.notify();
@@ -525,6 +530,7 @@ impl KiwiApp {
         if self.show_modes {
             self.show_picture = false;
             self.io.show = false;
+            self.kiwi.show = false;
         }
         if self.show_modes && self.modes.is_empty() {
             self.modes = video::list_modes();
@@ -914,6 +920,7 @@ impl KiwiApp {
                     })),
                 )
             })
+            .child(tool_button("kiwi", "Kiwi ▾", self.kiwi.show).on_click(cx.listener(|app, _, _, cx| app.toggle_kiwi(cx))))
             .child(tool_button("io", "I/O ▾", self.io.show).on_click(cx.listener(|app, _, _, cx| app.toggle_io(cx))))
             .child(
                 tool_button("picture", "Picture ▾", self.show_picture)
@@ -1041,6 +1048,7 @@ impl Render for KiwiApp {
             .when(self.show_modes, |el| el.child(self.render_mode_picker(cx)))
             .when(self.show_picture, |el| el.child(self.render_picture_panel(cx)))
             .when(self.io.show, |el| el.child(self.render_io_panel(cx)))
+            .when(self.kiwi.show, |el| el.child(self.render_kiwi_panel()))
     }
 }
 

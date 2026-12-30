@@ -249,6 +249,7 @@ fn probe(
                     if i.target_cdc() { "on" } else { "off" }
                 );
                 println!("side port: {} pins", i.gpio_count);
+                println!("extras:    {}", if i.usb_functions & !3 == 0 { "none".into() } else { i.feature_names() });
                 for action in io.take().unwrap_or_default() {
                     match action {
                         IoAction::Gpio(index, setup) => {
@@ -299,7 +300,7 @@ fn probe(
                         None => "-",
                     })
                     .collect();
-                println!("state:     {}  (gpio 0-3: {})", protocol::hex(&s.raw), levels.join(" "));
+                println!("state:     {}  (gpio 0-3: {}, network {})", protocol::hex(&s.raw), levels.join(" "), if s.netlink != 0 { "on" } else { "off" });
             }
             DeviceEvent::Log(l) => println!("log:       {l}"),
             DeviceEvent::Terminal(t) => println!("terminal:  {}", String::from_utf8_lossy(&t)),
