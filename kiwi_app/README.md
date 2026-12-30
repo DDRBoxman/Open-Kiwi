@@ -22,6 +22,8 @@ Works with both the stock firmware and [open-kiwi](../firmware).
 cargo run --release
 ```
 
+Or `./bundle.sh` to build `Open Kiwi.app` in `~/Applications`.
+
 Quit the vendor's Cytrence Kiwi app first, since only one app can hold the Kiwi's
 control port. macOS asks for camera and microphone access for the Kiwi's video and
 audio.
