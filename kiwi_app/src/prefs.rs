@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
+    /// 0–100.
+    pub volume: u8,
     pub muted: bool,
     pub absolute_mouse: bool,
     pub mouse_speed: f32,
@@ -14,7 +16,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { muted: false, absolute_mouse: true, mouse_speed: 1.0, video: None }
+        Prefs { volume: 100, muted: false, absolute_mouse: true, mouse_speed: 1.0, video: None }
     }
 }
 
@@ -38,8 +40,8 @@ impl Prefs {
 
     fn text(&self) -> String {
         let mut t = format!(
-            "muted={}\nabsolute_mouse={}\nmouse_speed={}\n",
-            self.muted, self.absolute_mouse, self.mouse_speed
+            "volume={}\nmuted={}\nabsolute_mouse={}\nmouse_speed={}\n",
+            self.volume, self.muted, self.absolute_mouse, self.mouse_speed
         );
         if let Some((w, h, fps)) = self.video {
             t += &format!("video={w}x{h}@{fps}\n");
@@ -51,6 +53,7 @@ impl Prefs {
         let mut p = Prefs::default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             match key {
+                "volume" => p.volume = value.parse().map_or(p.volume, |v: u8| v.min(100)),
                 "muted" => p.muted = value.parse().unwrap_or(p.muted),
                 "absolute_mouse" => p.absolute_mouse = value.parse().unwrap_or(p.absolute_mouse),
                 "mouse_speed" => {
@@ -76,14 +79,15 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let p = Prefs { muted: true, absolute_mouse: false, mouse_speed: 1.5, video: Some((1920, 1080, 60)) };
+        let p = Prefs { volume: 35, muted: true, absolute_mouse: false, mouse_speed: 1.5, video: Some((1920, 1080, 60)) };
         assert_eq!(Prefs::parse(&p.text()), p);
         assert_eq!(Prefs::parse(&Prefs::default().text()), Prefs::default());
     }
 
     #[test]
     fn damaged_lines_are_ignored() {
-        let p = Prefs::parse("muted=perhaps\nmouse_speed=0\nvideo=big\nother=1\nnonsense");
+        let p = Prefs::parse("volume=250\nmuted=perhaps\nmouse_speed=0\nvideo=big\nother=1\nnonsense");
         assert_eq!(p, Prefs::default());
+        assert_eq!(Prefs::parse("volume=101").volume, 100);
     }
 }

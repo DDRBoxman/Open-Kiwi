@@ -355,8 +355,8 @@ impl KiwiApp {
         }
         match Capture::start(self.sink.clone(), with_audio, self.wanted_mode.as_ref()) {
             Ok(c) => {
-                c.set_volume(if self.prefs.muted { 0.0 } else { 1.0 });
                 self.capture = Some(c);
+                self.apply_volume();
                 self.capture_note = None;
             }
             Err(e) => self.capture_note = Some(format!("Video: {e:#}")),
@@ -795,11 +795,15 @@ impl KiwiApp {
 
     fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         self.prefs.muted = !self.prefs.muted;
-        if let Some(c) = &self.capture {
-            c.set_volume(if self.prefs.muted { 0.0 } else { 1.0 });
-        }
+        self.apply_volume();
         self.prefs.save();
         cx.notify();
+    }
+
+    fn apply_volume(&self) {
+        if let Some(c) = &self.capture {
+            c.set_volume(if self.prefs.muted { 0.0 } else { self.prefs.volume as f32 / 100.0 });
+        }
     }
 }
 
@@ -1065,7 +1069,7 @@ impl Render for KiwiApp {
             .when(self.show_modes, |el| el.child(self.render_mode_picker(cx)))
             .when(self.show_picture, |el| el.child(self.render_picture_panel(cx)))
             .when(self.io.show, |el| el.child(self.render_io_panel(cx)))
-            .when(self.kiwi.show, |el| el.child(self.render_kiwi_panel()))
+            .when(self.kiwi.show, |el| el.child(self.render_kiwi_panel(cx)))
     }
 }
 

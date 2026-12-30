@@ -338,15 +338,15 @@ pub(super) fn heading(t: impl Into<SharedString>) -> Div {
     div().text_xs().text_color(rgb(MUTED)).child(t.into())
 }
 
-fn note(t: impl Into<SharedString>) -> Div {
+pub(super) fn note(t: impl Into<SharedString>) -> Div {
     div().text_xs().text_color(rgb(MUTED)).child(t.into())
 }
 
-fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool, enabled: bool) -> Stateful<Div> {
+pub(super) fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool, enabled: bool) -> Stateful<Div> {
     tool_button(id, label, active).px_2().when(!enabled, |b| b.opacity(0.4))
 }
 
-fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, checked: bool, enabled: bool) -> Stateful<Div> {
+pub(super) fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, checked: bool, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
