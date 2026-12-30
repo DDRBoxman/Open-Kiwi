@@ -5,6 +5,7 @@ mod device;
 mod input;
 #[allow(dead_code)]
 mod keyboard;
+mod prefs;
 #[allow(dead_code)]
 mod protocol;
 mod video;

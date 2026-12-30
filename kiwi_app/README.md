@@ -11,6 +11,7 @@ directly without the vendor app.
   paste-as-keystrokes.
 - Relative or absolute mouse, with adjustable speed.
 - Side port: serial terminal, ATX power/reset, and GPIO.
+- Mute, mouse and video choices are remembered between runs.
 - Command-line tools for probing the device, typing, firmware updates and more
   (`kiwi --help`).
 
