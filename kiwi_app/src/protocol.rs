@@ -55,6 +55,9 @@ pub mod op {
     pub const TERMINAL: u16 = 0x1FF;
     /// Host -> Kiwi: set up one side-port GPIO, 8-byte body (see [`gpio`](super::gpio)).
     pub const SIDE_GPIO: u16 = 0x227;
+    /// Host -> Kiwi: connect (1) or disconnect (0) the Kiwi+ Net's network, 1-byte body.
+    /// `KiwiState::netlink` shows the result.
+    pub const NETWORK_LINK: u16 = 0x25B;
     /// Host -> Kiwi: write a span to the I2C EEPROM at bus address 0x54.
     /// Body `[addr:u16, len:u16, crc32:u32, data[len]]`; device verifies the CRC-32.
     pub const EEPROM_WRITE: u16 = 0x11A8;

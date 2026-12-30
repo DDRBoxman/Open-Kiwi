@@ -21,6 +21,7 @@ use crate::avhid::{self, Picture};
 use crate::device::{self, DeviceEvent, DeviceHandle, LinkStatus};
 use crate::input::{self, InputBridge, KeyMonitor, MouseMode};
 use crate::keyboard::{self, usage};
+use crate::netlink::Adapter;
 use crate::protocol::{KiwiInfo, KiwiState, button};
 use crate::video::{self, Access, Capture, Frame, FrameSink, VideoMode};
 
@@ -30,6 +31,7 @@ enum UiEvent {
     CaptureReleased,
     AccessDecided,
     Av(avhid::Update),
+    Adapter(Option<Adapter>),
 }
 
 pub struct KiwiApp {
@@ -128,6 +130,9 @@ impl KiwiApp {
                         if app.capture.is_none() {
                             app.start_capture(cx);
                         }
+                        if app.kiwi.show {
+                            app.find_adapter();
+                        }
                         app.av.send(if app.show_picture { avhid::Op::Refresh } else { avhid::Op::PollStatus });
                         cx.notify();
                     })
@@ -212,8 +217,12 @@ impl KiwiApp {
             UiEvent::Device(DeviceEvent::Info(info)) => {
                 self.info = Some(info);
                 self.io_on_connect();
+                self.find_adapter();
             }
-            UiEvent::Device(DeviceEvent::State(s)) => self.state = Some(s),
+            UiEvent::Device(DeviceEvent::State(s)) => {
+                self.state = Some(s);
+                self.check_network();
+            }
             UiEvent::Device(DeviceEvent::Log(l)) => self.last_log = Some(l),
             UiEvent::Device(DeviceEvent::Terminal(bytes)) => self.on_terminal_bytes(&bytes),
             UiEvent::Device(
@@ -232,6 +241,7 @@ impl KiwiApp {
                 self.start_capture(cx);
             }
             UiEvent::Av(u) => self.handle_av(u),
+            UiEvent::Adapter(a) => self.on_adapter(a),
         }
         cx.notify();
     }
@@ -1048,7 +1058,7 @@ impl Render for KiwiApp {
             .when(self.show_modes, |el| el.child(self.render_mode_picker(cx)))
             .when(self.show_picture, |el| el.child(self.render_picture_panel(cx)))
             .when(self.io.show, |el| el.child(self.render_io_panel(cx)))
-            .when(self.kiwi.show, |el| el.child(self.render_kiwi_panel()))
+            .when(self.kiwi.show, |el| el.child(self.render_kiwi_panel(cx)))
     }
 }
 
