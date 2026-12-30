@@ -1,6 +1,7 @@
 //! The gpui KVM window.
 
 mod io;
+mod kiwi;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,6 +21,7 @@ use crate::avhid::{self, Picture};
 use crate::device::{self, DeviceEvent, DeviceHandle, LinkStatus};
 use crate::input::{self, InputBridge, KeyMonitor, MouseMode};
 use crate::keyboard::{self, usage};
+use crate::prefs::Prefs;
 use crate::protocol::{KiwiInfo, KiwiState, button};
 use crate::video::{self, Access, Capture, Frame, FrameSink, VideoMode};
 
@@ -46,7 +48,7 @@ pub struct KiwiApp {
     wanted_mode: Option<VideoMode>,
     modes: Vec<VideoMode>,
     show_modes: bool,
-    muted: bool,
+    prefs: Prefs,
 
     /// MS2130 video chip, over HID.
     av: avhid::Worker,
@@ -63,6 +65,8 @@ pub struct KiwiApp {
 
     /// Side port: terminal, ATX and GPIO (the I/O panel).
     io: io::IoState,
+    /// What the Kiwi reports about itself (the Kiwi panel).
+    kiwi: kiwi::KiwiPanel,
 
     link: LinkStatus,
     info: Option<KiwiInfo>,
@@ -91,6 +95,9 @@ impl KiwiApp {
         let bridge = InputBridge::new(device.clone(), move || {
             let _ = rel_tx.unbounded_send(UiEvent::CaptureReleased);
         });
+        let prefs = Prefs::load();
+        bridge.set_mouse_mode(if prefs.absolute_mouse { MouseMode::Absolute } else { MouseMode::Relative });
+        bridge.set_mouse_speed(prefs.mouse_speed);
         let monitor = input::install(bridge.clone());
         if monitor.is_none() {
             log::error!("failed to install key monitor; keyboard capture unavailable");
@@ -157,7 +164,7 @@ impl KiwiApp {
             wanted_mode: None,
             modes: Vec::new(),
             show_modes: false,
-            muted: false,
+            prefs,
             av,
             av_status: None,
             av_snapshot: None,
@@ -166,6 +173,7 @@ impl KiwiApp {
             av_pending: 0,
             show_picture: false,
             io: io::IoState::new(cx),
+            kiwi: kiwi::KiwiPanel::default(),
             link: LinkStatus::Searching,
             info: None,
             state: None,
@@ -305,6 +313,7 @@ impl KiwiApp {
         if self.show_picture {
             self.show_modes = false;
             self.io.show = false;
+            self.kiwi.show = false;
             self.av.send(avhid::Op::Refresh);
         }
         cx.notify();
@@ -338,10 +347,16 @@ impl KiwiApp {
             self.capture_note = Some("Kiwi capture device not found.".into());
             return;
         }
+        if let (None, Some((w, h, fps))) = (&self.wanted_mode, self.prefs.video) {
+            self.wanted_mode = video::list_modes()
+                .into_iter()
+                .filter(|m| (m.width, m.height, m.fps.round() as u32) == (w, h, fps))
+                .max_by_key(|m| m.codec() == "NV12");
+        }
         match Capture::start(self.sink.clone(), with_audio, self.wanted_mode.as_ref()) {
             Ok(c) => {
-                c.set_volume(if self.muted { 0.0 } else { 1.0 });
                 self.capture = Some(c);
+                self.apply_volume();
                 self.capture_note = None;
             }
             Err(e) => self.capture_note = Some(format!("Video: {e:#}")),
@@ -504,6 +519,8 @@ impl KiwiApp {
             self.send_abs(0, 0);
         }
         self.bridge.set_mouse_mode(next);
+        self.prefs.absolute_mouse = next == MouseMode::Absolute;
+        self.prefs.save();
         self.flash(match next {
             MouseMode::Relative => "Mouse: relative (pointer locked while captured)",
             MouseMode::Absolute => "Mouse: absolute (some targets, e.g. SteamOS Game Mode, ignore it)",
@@ -517,6 +534,8 @@ impl KiwiApp {
         let idx = STEPS.iter().position(|&s| (s - cur).abs() < 0.01).unwrap_or(3);
         let next = if up { (idx + 1).min(STEPS.len() - 1) } else { idx.saturating_sub(1) };
         self.bridge.set_mouse_speed(STEPS[next]);
+        self.prefs.mouse_speed = STEPS[next];
+        self.prefs.save();
         cx.notify();
     }
 
@@ -525,6 +544,7 @@ impl KiwiApp {
         if self.show_modes {
             self.show_picture = false;
             self.io.show = false;
+            self.kiwi.show = false;
         }
         if self.show_modes && self.modes.is_empty() {
             self.modes = video::list_modes();
@@ -534,6 +554,8 @@ impl KiwiApp {
 
     fn select_mode(&mut self, mode: VideoMode, cx: &mut Context<Self>) {
         self.show_modes = false;
+        self.prefs.video = Some((mode.width, mode.height, mode.fps.round() as u32));
+        self.prefs.save();
         self.wanted_mode = Some(mode);
         self.capture = None;
         self.frame = None;
@@ -772,11 +794,16 @@ impl KiwiApp {
     }
 
     fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        self.muted = !self.muted;
-        if let Some(c) = &self.capture {
-            c.set_volume(if self.muted { 0.0 } else { 1.0 });
-        }
+        self.prefs.muted = !self.prefs.muted;
+        self.apply_volume();
+        self.prefs.save();
         cx.notify();
+    }
+
+    fn apply_volume(&self) {
+        if let Some(c) = &self.capture {
+            c.set_volume(if self.prefs.muted { 0.0 } else { self.prefs.volume as f32 / 100.0 });
+        }
     }
 }
 
@@ -914,6 +941,7 @@ impl KiwiApp {
                     })),
                 )
             })
+            .child(tool_button("kiwi", "Kiwi ▾", self.kiwi.show).on_click(cx.listener(|app, _, _, cx| app.toggle_kiwi(cx))))
             .child(tool_button("io", "I/O ▾", self.io.show).on_click(cx.listener(|app, _, _, cx| app.toggle_io(cx))))
             .child(
                 tool_button("picture", "Picture ▾", self.show_picture)
@@ -929,7 +957,7 @@ impl KiwiApp {
             })
             .when(has_audio, |el| {
                 el.child(
-                    tool_button("mute", if self.muted { "Unmute" } else { "Mute" }, false)
+                    tool_button("mute", if self.prefs.muted { "Unmute" } else { "Mute" }, false)
                         .on_click(cx.listener(|app, _, _, cx| app.toggle_mute(cx))),
                 )
             })
@@ -1041,6 +1069,7 @@ impl Render for KiwiApp {
             .when(self.show_modes, |el| el.child(self.render_mode_picker(cx)))
             .when(self.show_picture, |el| el.child(self.render_picture_panel(cx)))
             .when(self.io.show, |el| el.child(self.render_io_panel(cx)))
+            .when(self.kiwi.show, |el| el.child(self.render_kiwi_panel(cx)))
     }
 }
 
