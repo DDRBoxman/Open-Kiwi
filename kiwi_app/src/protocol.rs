@@ -55,6 +55,9 @@ pub mod op {
     pub const TERMINAL: u16 = 0x1FF;
     /// Host -> Kiwi: set up one side-port GPIO, 8-byte body (see [`gpio`](super::gpio)).
     pub const SIDE_GPIO: u16 = 0x227;
+    /// Host -> Kiwi: connect (1) or disconnect (0) the Kiwi+ Net's network, 1-byte body.
+    /// `KiwiState::netlink` shows the result.
+    pub const NETWORK_LINK: u16 = 0x25B;
     /// Host -> Kiwi: write a span to the I2C EEPROM at bus address 0x54.
     /// Body `[addr:u16, len:u16, crc32:u32, data[len]]`; device verifies the CRC-32.
     pub const EEPROM_WRITE: u16 = 0x11A8;
@@ -93,6 +96,18 @@ pub mod target {
     pub const BOOT_MOUSE: u8 = 5;
     /// 0 = Cytrence VID, 1 = legacy VID.
     pub const USB_VID: u8 = 6;
+}
+
+/// `KiwiInfo::usb_functions` bits for the extras of the Kiwi+ models.
+pub mod feature {
+    /// A USB port that switches between the two computers (Kiwi+ USB).
+    pub const SHARED_USB: u32 = 1 << 2;
+    /// A built-in drive that switches between the two computers (Kiwi+ Drive).
+    pub const SHARED_STORAGE: u32 = 1 << 3;
+    /// A wired network between the two computers (Kiwi+ Net).
+    pub const NETWORK: u32 = 1 << 4;
+
+    pub const NAMES: [(u32, &str); 3] = [(SHARED_USB, "shared USB"), (SHARED_STORAGE, "shared drive"), (NETWORK, "network link")];
 }
 
 pub mod query {
@@ -183,6 +198,10 @@ impl fmt::Debug for Frame {
 
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+pub fn mac_text(mac: [u8; 6]) -> String {
+    mac.map(|x| format!("{x:02x}")).join(":")
 }
 
 /// Incremental frame decoder. Resynchronises on the preamble after garbage or bad frames.
@@ -588,7 +607,11 @@ pub struct KiwiInfo {
     pub boot_label: String,
     /// Byte 44. Bit 5: target USB uses Cytrence's VID (clear = legacy VID).
     pub flags: u8,
-    /// u32 at byte 127. Bit 0: target mass storage enabled, bit 1: target CDC serial enabled.
+    /// MAC addresses of the Kiwi+ Net's two adapters, at bytes 48 and 54. `None` on other models.
+    pub host_mac: Option<[u8; 6]>,
+    pub target_mac: Option<[u8; 6]>,
+    /// u32 at byte 127. Bit 0: target mass storage enabled, bit 1: target CDC serial enabled,
+    /// then the model's extras (see [`feature`]).
     pub usb_functions: u32,
     /// Byte 131: side-port pin count. 6 = the six-pin port (GPIO 0–3); 3 = the older
     /// three-pin port (Tx, GND, Rx: GPIO 0–1). The vendor app picks its ATX pin map from this.
@@ -691,6 +714,10 @@ impl KiwiInfo {
         }
         if b.len() >= 131 {
             info.usb_functions = u32::from_le_bytes(b[127..131].try_into().unwrap());
+            if info.has(feature::NETWORK) {
+                info.host_mac = b[48..54].try_into().ok();
+                info.target_mac = b[54..60].try_into().ok();
+            }
         }
         if b.len() >= 132 {
             info.gpio_count = b[131];
@@ -715,6 +742,14 @@ impl KiwiInfo {
     }
     pub fn target_cdc(&self) -> bool {
         self.usb_functions & 2 != 0
+    }
+    /// Whether the Kiwi has one of the [`feature`] extras.
+    pub fn has(&self, feature: u32) -> bool {
+        self.usb_functions & feature != 0
+    }
+    /// The extras by name, e.g. "network link".
+    pub fn feature_names(&self) -> String {
+        feature::NAMES.iter().filter(|(bit, _)| self.has(*bit)).map(|(_, n)| *n).collect::<Vec<_>>().join(", ")
     }
     pub fn firmware_at_least(&self, major: u16, minor: u16) -> bool {
         self.firmware >= (major, minor)
@@ -946,6 +981,27 @@ mod tests {
         let info = KiwiInfo::parse(&d.next_frame().unwrap().body).unwrap();
         assert_eq!(info.gpio_count, 6);
         assert!(info.firmware_at_least(1, 16));
+    }
+
+    #[test]
+    fn kiwi_plus_net() {
+        let mut d = Decoder::default();
+        d.push(&unhex(CAPTURE));
+        d.next_frame();
+        let mut body = d.next_frame().unwrap().body;
+        let plain = KiwiInfo::parse(&body).unwrap();
+        assert_eq!((plain.has(feature::NETWORK), plain.host_mac, plain.feature_names()), (false, None, String::new()));
+
+        // The same reply with the fields a Kiwi+ Net v2 fills in (made-up MAC addresses).
+        body[48..60].copy_from_slice(&unhex("020000000001020000000002"));
+        body[127..132].copy_from_slice(&[0x10, 0, 0, 0, 3]);
+        let net = KiwiInfo::parse(&body).unwrap();
+        assert!(net.has(feature::NETWORK) && !net.has(feature::SHARED_USB) && !net.target_cdc());
+        assert_eq!(net.host_mac.map(mac_text).as_deref(), Some("02:00:00:00:00:01"));
+        assert_eq!(net.target_mac.map(mac_text).as_deref(), Some("02:00:00:00:00:02"));
+        assert_eq!((net.gpio_count, net.feature_names()), (3, "network link".into()));
+        // A real status report with the link on.
+        assert_eq!(KiwiState::parse(&unhex("010000000000000000310001")).netlink, 1);
     }
 
     #[test]

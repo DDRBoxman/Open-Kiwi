@@ -5,6 +5,7 @@ mod device;
 mod input;
 #[allow(dead_code)]
 mod keyboard;
+mod netlink;
 #[allow(dead_code)]
 mod protocol;
 mod video;
@@ -34,6 +35,8 @@ struct Args {
 enum IoAction {
     Gpio(u8, protocol::gpio::Setup),
     SideUart(bool),
+    /// The Kiwi+ Net's network link.
+    Network(bool),
     /// Text for the Kiwi to type itself (0x1A4).
     Text(String),
 }
@@ -127,6 +130,17 @@ fn parse_args() -> Args {
                     }
                 }
             }
+            "--network" => {
+                args.probe = true;
+                match it.next().as_deref() {
+                    Some("on" | "1") => args.io.push(IoAction::Network(true)),
+                    Some("off" | "0") => args.io.push(IoAction::Network(false)),
+                    _ => {
+                        eprintln!("--network needs on or off");
+                        std::process::exit(2);
+                    }
+                }
+            }
             "--text" => {
                 args.probe = true;
                 match it.next() {
@@ -190,7 +204,8 @@ fn parse_args() -> Args {
                      --reboot-bootsel  reboot the Kiwi into the RP2040 USB bootloader (BOOTSEL); ends the session\n  \
                      --gpio INDEX MODE  probe, then set up side-port GPIO 0-3 (Pin-1/3/4/6); MODE is off, in,\n           \
                      in-up, in-down, low, high, pulse-high:MS or pulse-low:MS (MS up to 500). Repeatable.\n  \
-                     --side-uart on|off  probe, then route the terminal stream (0x1FF) to the side UART\n\n\
+                     --side-uart on|off  probe, then route the terminal stream (0x1FF) to the side UART\n  \
+                     --network on|off  probe, then switch the Kiwi+ Net's network link\n\n\
                      Video chip (MS2130, over HID; no serial session needed):\n  \
                      --av  print HDMI input status, EDID, sharpness and picture settings\n  \
                      --av-edid PRESET  set the EDID the target sees: default, 4k, 1920x1080, 1280x1024,\n           \
@@ -249,6 +264,7 @@ fn probe(
                     if i.target_cdc() { "on" } else { "off" }
                 );
                 println!("side port: {} pins", i.gpio_count);
+                println!("extras:    {}", if i.usb_functions & !3 == 0 { "none".into() } else { i.feature_names() });
                 for action in io.take().unwrap_or_default() {
                     match action {
                         IoAction::Gpio(index, setup) => {
@@ -258,6 +274,13 @@ fn probe(
                         IoAction::Text(t) => {
                             println!("text:      Kiwi types {t:?}");
                             handle.text(t.as_bytes());
+                        }
+                        IoAction::Network(_) if !i.has(protocol::feature::NETWORK) => {
+                            println!("network:   this Kiwi has no network link");
+                        }
+                        IoAction::Network(on) => {
+                            println!("network:   switching {}", if on { "on" } else { "off" });
+                            handle.send(protocol::op::NETWORK_LINK, vec![on as u8]);
                         }
                         IoAction::SideUart(on) => {
                             let vterm = if on { protocol::vport::SIDE_UART } else { protocol::vport::DISABLED };
@@ -299,7 +322,7 @@ fn probe(
                         None => "-",
                     })
                     .collect();
-                println!("state:     {}  (gpio 0-3: {})", protocol::hex(&s.raw), levels.join(" "));
+                println!("state:     {}  (gpio 0-3: {}, network {})", protocol::hex(&s.raw), levels.join(" "), if s.netlink != 0 { "on" } else { "off" });
             }
             DeviceEvent::Log(l) => println!("log:       {l}"),
             DeviceEvent::Terminal(t) => println!("terminal:  {}", String::from_utf8_lossy(&t)),
